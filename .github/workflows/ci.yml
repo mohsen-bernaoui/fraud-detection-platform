@@ -1,0 +1,195 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  COMPOSE_DEV: docker compose -f docker-compose.yml -f docker-compose.dev.yml
+
+jobs:
+  go:
+    name: Go services
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: services/go.mod
+          cache-dependency-path: services/go.sum
+      - name: Format and vet
+        working-directory: services
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet -tags=integration ./...
+      - name: Generated gRPC code is up to date
+        working-directory: services
+        run: |
+          go generate ./...
+          git diff --exit-code
+          test -z "$(git status --porcelain)"
+      - name: Start YugabyteDB and RabbitMQ
+        run: $COMPOSE_DEV up -d --wait db broker
+      - name: Unit and integration tests, with the race detector
+        working-directory: services
+        env:
+          TEST_AMQP_URL: amqp://fraud:fraud_local@127.0.0.1:5680/
+        run: |
+          TEST_DATABASE_URL=postgres://cases:cases_local@127.0.0.1:5440/cases \
+            go test -race -count=1 -tags=integration -p 1 ./internal/... ./cases/ ./simulator/
+          TEST_DATABASE_URL=postgres://payments:payments_local@127.0.0.1:5440/payments \
+            go test -race -count=1 -tags=integration ./payments/
+      - name: Known vulnerabilities
+        working-directory: services
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+  rust:
+    name: Risk engine (Rust)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install 1.100 --profile minimal --component clippy,rustfmt
+          rustup default 1.100
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: risk-engine
+      - name: Format and lint
+        working-directory: risk-engine
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+      - name: Start YugabyteDB
+        run: $COMPOSE_DEV up -d --wait db
+      - name: Unit and database tests
+        working-directory: risk-engine
+        env:
+          TEST_DATABASE_URL: postgres://risk:risk_local@127.0.0.1:5440/risk
+        run: cargo test --locked -- --include-ignored
+      - name: Known vulnerabilities
+        working-directory: risk-engine
+        run: |
+          command -v cargo-audit || cargo install cargo-audit --locked
+          cargo audit
+
+  web:
+    name: Angular console
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm test -- --watch=false
+      - run: npm run build
+      - run: npm audit --audit-level=high
+
+  e2e:
+    name: End to end and accessibility
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+      - name: Start the whole platform
+        run: docker compose up -d --build --wait --wait-timeout 600
+      - name: Wait until the gateway reaches every service
+        run: sh deploy/smoke.sh
+      - name: Browser tests
+        working-directory: e2e
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npx playwright test
+      - name: Service logs
+        if: failure()
+        run: docker compose logs --tail=100
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: playwright-traces
+          path: e2e/test-results
+
+  kubernetes:
+    name: Deploy on Kubernetes (kind)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: fraud-desk
+      - name: Build, load and deploy
+        run: sh deploy/kind.sh
+      - name: One payment through the cluster
+        run: |
+          kubectl -n fraud-detection port-forward svc/gateway 8400:8080 >/dev/null &
+          sh deploy/smoke.sh
+      - name: What went wrong
+        if: failure()
+        run: |
+          kubectl -n fraud-detection get pods -o wide
+          kubectl -n fraud-detection get events --sort-by=.lastTimestamp | tail -40
+          for workload in statefulset/db deployment/risk-engine deployment/payments deployment/cases deployment/gateway; do
+            echo "== $workload"
+            kubectl -n fraud-detection logs "$workload" --tail=50 || true
+          done
+
+  publish:
+    name: Publish images
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [go, rust, web, e2e, kubernetes]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - { image: risk-engine, context: ., dockerfile: risk-engine/Dockerfile, args: "" }
+          - { image: payments, context: services, dockerfile: services/Dockerfile, args: SERVICE=payments }
+          - { image: cases, context: services, dockerfile: services/Dockerfile, args: SERVICE=cases }
+          - { image: simulator, context: services, dockerfile: services/Dockerfile, args: SERVICE=simulator }
+          - { image: web, context: web, dockerfile: web/Dockerfile, args: "" }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/metadata-action@v6
+        id: meta
+        with:
+          images: ghcr.io/${{ github.repository }}/${{ matrix.image }}
+          tags: |
+            type=raw,value=latest
+            type=sha
+      - uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          build-args: ${{ matrix.args }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
