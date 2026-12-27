@@ -1,0 +1,125 @@
+# The database, the broker and the trace viewer. One replica each: this shows how the services
+# are deployed, it is not a highly available data tier. The database passwords are the demo ones
+# from deploy/db/init.sql.
+apiVersion: v1
+kind: Service
+metadata:
+  name: db
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector: { app: db }
+  ports: [{ port: 5433 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: db
+spec:
+  serviceName: db
+  selector: { matchLabels: { app: db } }
+  template:
+    metadata: { labels: { app: db } }
+    spec:
+      containers:
+        - name: yugabytedb
+          image: yugabytedb/yugabyte:2025.2.9.1-b3
+          command: [bin/yugabyted, start]
+          args:
+            - --background=false
+            - --ui=false
+            - --advertise_address=db-0.db.fraud-detection.svc.cluster.local
+            - --base_dir=/var/lib/yugabyte
+            - --initial_scripts_dir=/init
+            - --tserver_flags=ysql_num_shards_per_tserver=1
+          env:
+            # Setting a password switches on password authentication.
+            - { name: YSQL_PASSWORD, value: admin_local }
+          ports: [{ containerPort: 5433 }]
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/yugabyte }
+            - { name: init, mountPath: /init/init.sql, subPath: init.sql }
+          readinessProbe:
+            # Ready once the last database from init.sql accepts its owner.
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - PGPASSWORD=cases_local /home/yugabyte/bin/ysqlsh -h db-0.db.fraud-detection.svc.cluster.local -U cases -d cases -c 'select 1'
+            periodSeconds: 5
+            timeoutSeconds: 10
+            failureThreshold: 60
+          resources:
+            requests: { cpu: 250m, memory: 1Gi }
+      volumes:
+        - name: init
+          configMap: { name: db-init }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: 2Gi } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: broker
+spec:
+  selector: { app: broker }
+  ports: [{ port: 5672 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: broker
+spec:
+  serviceName: broker
+  selector: { matchLabels: { app: broker } }
+  template:
+    metadata: { labels: { app: broker } }
+    spec:
+      containers:
+        - name: rabbitmq
+          image: rabbitmq:4.3-management-alpine
+          env:
+            - { name: RABBITMQ_DEFAULT_USER, value: fraud }
+            - name: RABBITMQ_DEFAULT_PASS
+              valueFrom: { secretKeyRef: { name: fraud-desk, key: BROKER_PASSWORD } }
+          ports: [{ containerPort: 5672 }]
+          volumeMounts: [{ name: data, mountPath: /var/lib/rabbitmq }]
+          readinessProbe:
+            exec: { command: [rabbitmq-diagnostics, -q, check_port_connectivity] }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 10
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: 1Gi } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: jaeger
+spec:
+  selector: { app: jaeger }
+  ports:
+    - { name: otlp, port: 4317 }
+    - { name: ui, port: 16686 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jaeger
+spec:
+  selector: { matchLabels: { app: jaeger } }
+  template:
+    metadata: { labels: { app: jaeger } }
+    spec:
+      containers:
+        - name: jaeger
+          image: jaegertracing/jaeger:2.23.0
+          ports: [{ containerPort: 4317 }, { containerPort: 16686 }]

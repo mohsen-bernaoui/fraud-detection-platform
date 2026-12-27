@@ -1,0 +1,209 @@
+# The services. payments and cases run two replicas: payments are claimed by idempotency key,
+# every consumer tolerates a repeated event, live updates reach all replicas through a fanout
+# exchange, and both replicas sign tokens with the same secret.
+apiVersion: v1
+kind: Service
+metadata:
+  name: risk-engine
+spec:
+  selector: { app: risk-engine }
+  ports: [{ port: 50051 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: risk-engine
+spec:
+  selector: { matchLabels: { app: risk-engine } }
+  template:
+    metadata: { labels: { app: risk-engine } }
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 65532, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: risk-engine
+          image: fraud-desk/risk-engine:local
+          securityContext: &locked { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          env:
+            - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://jaeger:4317" }
+            - { name: DATABASE_URL, value: "postgres://risk:risk_local@db:5433/risk" }
+            - name: BROKER_PASSWORD
+              valueFrom: { secretKeyRef: { name: fraud-desk, key: BROKER_PASSWORD } }
+            - { name: AMQP_URL, value: "amqp://fraud:$(BROKER_PASSWORD)@broker:5672/%2f" }
+            - { name: SEED_DEMO, value: "true" }
+          ports: [{ containerPort: 50051 }]
+          # The engine serves the standard gRPC health protocol once its data is ready.
+          readinessProbe: { grpc: { port: 50051 }, periodSeconds: 3 }
+          resources:
+            requests: { cpu: 50m, memory: 32Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: payments
+spec:
+  selector: { app: payments }
+  ports: [{ port: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payments
+spec:
+  replicas: 2
+  selector: { matchLabels: { app: payments } }
+  template:
+    metadata: { labels: { app: payments } }
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 65532, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: payments
+          image: fraud-desk/payments:local
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          env:
+            - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://jaeger:4317" }
+            - { name: DATABASE_URL, value: "postgres://payments:payments_local@db:5433/payments" }
+            - name: BROKER_PASSWORD
+              valueFrom: { secretKeyRef: { name: fraud-desk, key: BROKER_PASSWORD } }
+            - { name: AMQP_URL, value: "amqp://fraud:$(BROKER_PASSWORD)@broker:5672/" }
+            - { name: ENGINE_ADDR, value: "risk-engine:50051" }
+            - name: MERCHANT_API_KEY
+              valueFrom: { secretKeyRef: { name: fraud-desk, key: MERCHANT_API_KEY } }
+            # merchant id : api key, comma separated
+            - { name: API_KEYS, value: "demo-shop:$(MERCHANT_API_KEY)" }
+          ports: [{ containerPort: 8080 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 3 }
+          resources:
+            requests: { cpu: 50m, memory: 32Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cases
+spec:
+  selector: { app: cases }
+  ports: [{ port: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cases
+spec:
+  replicas: 2
+  selector: { matchLabels: { app: cases } }
+  template:
+    metadata: { labels: { app: cases } }
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 65532, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: cases
+          image: fraud-desk/cases:local
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          env:
+            - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://jaeger:4317" }
+            - { name: DATABASE_URL, value: "postgres://cases:cases_local@db:5433/cases" }
+            - name: BROKER_PASSWORD
+              valueFrom: { secretKeyRef: { name: fraud-desk, key: BROKER_PASSWORD } }
+            - { name: AMQP_URL, value: "amqp://fraud:$(BROKER_PASSWORD)@broker:5672/" }
+            - { name: ENGINE_ADDR, value: "risk-engine:50051" }
+            - { name: SIMULATOR_URL, value: "http://simulator:8080" }
+            - name: JWT_SECRET
+              valueFrom: { secretKeyRef: { name: fraud-desk, key: JWT_SECRET } }
+            - name: DEMO_PASSWORD
+              valueFrom: { secretKeyRef: { name: fraud-desk, key: DEMO_PASSWORD } }
+          ports: [{ containerPort: 8080 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 3 }
+          resources:
+            requests: { cpu: 50m, memory: 32Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: simulator
+spec:
+  selector: { app: simulator }
+  ports: [{ port: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: simulator
+spec:
+  selector: { matchLabels: { app: simulator } }
+  template:
+    metadata: { labels: { app: simulator } }
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 65532, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: simulator
+          image: fraud-desk/simulator:local
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          env:
+            - { name: PAYMENTS_URL, value: "http://payments:8080" }
+            - name: API_KEY
+              valueFrom: { secretKeyRef: { name: fraud-desk, key: MERCHANT_API_KEY } }
+            - { name: PAYMENTS_PER_SECOND, value: "1" }
+          ports: [{ containerPort: 8080 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8080 } }
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+spec:
+  selector: { app: web }
+  ports: [{ port: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  selector: { matchLabels: { app: web } }
+  template:
+    metadata: { labels: { app: web } }
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 101, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: web
+          image: fraud-desk/web:local
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          ports: [{ containerPort: 8080 }]
+          readinessProbe: { httpGet: { path: /, port: 8080 } }
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+      volumes: [{ name: tmp, emptyDir: {} }]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+spec:
+  selector: { app: gateway }
+  ports: [{ port: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+spec:
+  selector: { matchLabels: { app: gateway } }
+  template:
+    metadata: { labels: { app: gateway } }
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 65532, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: traefik
+          image: traefik:v3.8
+          args: [--configFile=/etc/traefik/traefik.yml]
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          ports: [{ containerPort: 8080 }]
+          readinessProbe: { tcpSocket: { port: 8080 } }
+          volumeMounts: [{ name: config, mountPath: /etc/traefik }]
+          resources:
+            requests: { cpu: 25m, memory: 32Mi }
+      volumes:
+        - name: config
+          configMap: { name: gateway }
