@@ -1,0 +1,7 @@
+# The demo merchant key is public on purpose: docker-compose.yml and the README print it.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Demo credential for local runs"
+regexes = ['''^demo-merchant-key$''']
