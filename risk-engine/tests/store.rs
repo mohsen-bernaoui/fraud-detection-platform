@@ -1,10 +1,10 @@
 //! Against a real YugabyteDB. Run with TEST_DATABASE_URL set and `cargo test -- --include-ignored`.
 
-use chrono::Utc;
 use futures_util::future::join_all;
 use risk_engine::rules::{Action, Setting};
 use risk_engine::store::{Payment, Store, UpdateError};
 use std::sync::atomic::{AtomicU64, Ordering};
+use time::OffsetDateTime;
 use tokio::sync::Mutex;
 
 const NEEDS_DB: &str = "set TEST_DATABASE_URL to run the database tests";
@@ -23,7 +23,7 @@ fn unique(prefix: &str) -> String {
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
     format!(
         "{prefix}-{}-{n}",
-        Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        OffsetDateTime::now_utc().unix_timestamp_nanos()
     )
 }
 
@@ -35,7 +35,7 @@ fn payment(card: &str, device: &str) -> Payment {
         category: "groceries".into(),
         country: "TN".into(),
         amount_cents: 2_000,
-        at: Utc::now(),
+        at: OffsetDateTime::now_utc(),
     }
 }
 
@@ -181,4 +181,19 @@ async fn demo_history_is_added_once_and_gives_a_what_if_something_to_measure() {
     assert_eq!(first.frauds_total, again.frauds_total);
     assert!(first.proposed.frauds_caught > first.current.frauds_caught);
     assert!(first.proposed.honest_flagged > first.current.honest_flagged);
+}
+
+#[tokio::test]
+#[ignore = "needs a database"]
+async fn warming_up_leaves_no_payments_behind() {
+    let store = store().await;
+    store.warm_up().await.expect("warm-up");
+    let url = std::env::var("TEST_DATABASE_URL").expect(NEEDS_DB);
+    let pool = sqlx::PgPool::connect(&url).await.expect("connect");
+    let left: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM history WHERE payment_id LIKE 'warm-up-%'")
+            .fetch_one(&pool)
+            .await
+            .expect("count");
+    assert_eq!(left, 0);
 }

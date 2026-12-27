@@ -2,9 +2,10 @@
 
 use crate::history;
 use crate::rules::{self, Action, DEFINITIONS, Features, Reason, Setting, Verdict};
-use chrono::{DateTime, Utc};
+use futures_util::future::try_join_all;
 use sqlx::{PgPool, Row, postgres::PgPoolOptions, types::Json};
 use std::time::Duration;
+use time::OffsetDateTime;
 
 pub type Result<T> = std::result::Result<T, sqlx::Error>;
 
@@ -20,7 +21,7 @@ pub struct Payment {
     pub category: String,
     pub country: String,
     pub amount_cents: i64,
-    pub at: DateTime<Utc>,
+    pub at: OffsetDateTime,
 }
 
 #[derive(Debug, Clone)]
@@ -83,13 +84,15 @@ fn action_name(action: Action) -> &'static str {
     }
 }
 
+/// Kept open from the start. A YugabyteDB connection loads the catalog on its first queries,
+/// which takes longer than a payment may wait.
+const WARM_CONNECTIONS: u32 = 5;
+
 impl Store {
     pub async fn connect(url: &str) -> Result<Self> {
         let pool = PgPoolOptions::new()
             .max_connections(20)
-            // A new YugabyteDB connection loads the catalog first, which is too slow to do
-            // while a payment waits.
-            .min_connections(5)
+            .min_connections(WARM_CONNECTIONS)
             .acquire_timeout(Duration::from_secs(5))
             .connect(url)
             .await?;
@@ -118,6 +121,30 @@ impl Store {
                 .await?;
         }
         Ok(Self { pool })
+    }
+
+    /// Runs the real scoring path on every idle connection, so the first payments after a start
+    /// are not the ones that pay for loading the catalog.
+    pub async fn warm_up(&self) -> Result<()> {
+        let at = OffsetDateTime::now_utc();
+        let payments: Vec<Payment> = (0..WARM_CONNECTIONS)
+            .map(|n| Payment {
+                id: format!("warm-up-{}-{n}", at.unix_timestamp_nanos()),
+                card_token: "warm-up".into(),
+                device_id: "warm-up".into(),
+                category: "groceries".into(),
+                country: "TN".into(),
+                amount_cents: 1,
+                at,
+            })
+            .collect();
+        try_join_all(payments.iter().map(|p| self.score(p))).await?;
+        let ids: Vec<&str> = payments.iter().map(|p| p.id.as_str()).collect();
+        sqlx::query("DELETE FROM history WHERE payment_id = ANY($1)")
+            .bind(ids)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
     }
 
     /// Gives 500 demo cards a month of ordinary history. The simulator uses the same formulas.
@@ -262,7 +289,7 @@ impl Store {
         .await?;
 
         let card_history: i64 = row.try_get("card_history")?;
-        let other_country_at: Option<DateTime<Utc>> = row.try_get("other_country_at")?;
+        let other_country_at: Option<OffsetDateTime> = row.try_get("other_country_at")?;
         Ok(Features {
             card_payments_10m: row.try_get("card_payments")?,
             device_cards_10m: row.try_get("device_cards")?,
@@ -270,7 +297,7 @@ impl Store {
             card_history,
             card_average_cents: row.try_get("card_average")?,
             minutes_since_other_country: other_country_at
-                .map(|at| (payment.at - at).num_minutes().max(0)),
+                .map(|at| (payment.at - at).whole_minutes().max(0)),
             new_device: card_history > 0 && !row.try_get::<bool, _>("known_device")?,
             risky_category: RISKY_CATEGORIES.contains(&payment.category.as_str()),
             blocklisted: row.try_get("blocked")?,

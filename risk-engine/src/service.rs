@@ -4,8 +4,8 @@ use crate::pb::{self, risk_engine_server::RiskEngine};
 use crate::rules::{Action, DEFINITIONS, Setting, Verdict};
 use crate::store::{Outcome, Payment, Store, StoredRule, UpdateError};
 use crate::telemetry::Metadata;
-use chrono::DateTime;
 use opentelemetry::global;
+use time::OffsetDateTime;
 use tonic::{Request, Response, Status};
 use tracing::Instrument;
 use tracing_opentelemetry::OpenTelemetrySpanExt;
@@ -57,7 +57,10 @@ fn setting(id: String, threshold: i64, points: i32, enabled: bool) -> Result<Set
 fn payment(request: pb::ScoreRequest) -> Result<Payment, Status> {
     let at = request
         .at
-        .and_then(|t| DateTime::from_timestamp(t.seconds, u32::try_from(t.nanos).ok()?))
+        .and_then(|t| {
+            let nanos = i128::from(t.seconds) * 1_000_000_000 + i128::from(t.nanos);
+            OffsetDateTime::from_unix_timestamp_nanos(nanos).ok()
+        })
         .ok_or_else(|| Status::invalid_argument("at is missing or not valid"))?;
     if !(1..=100_000_000).contains(&request.amount_cents) {
         return Err(Status::invalid_argument(
