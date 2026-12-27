@@ -141,13 +141,13 @@ impl Store {
                 at,
             })
             .collect();
-        try_join_all(payments.iter().map(|p| self.score(p))).await?;
+        let scored = try_join_all(payments.iter().map(|p| self.score(p))).await;
         let ids: Vec<&str> = payments.iter().map(|p| p.id.as_str()).collect();
         sqlx::query("DELETE FROM history WHERE payment_id = ANY($1)")
             .bind(ids)
             .execute(&self.pool)
             .await?;
-        Ok(())
+        scored.map(|_| ())
     }
 
     /// Connections open right now.

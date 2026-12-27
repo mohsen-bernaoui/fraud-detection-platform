@@ -61,7 +61,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if setting("SEED_DEMO", "false") == "true" {
         store.seed_demo().await?;
     }
-    store.warm_up().await?;
+    // Worth waiting for, not worth dying for: without it only the first payments are slow.
+    for attempt in 1..=3 {
+        match store.warm_up().await {
+            Ok(()) => break,
+            Err(error) => tracing::warn!(%error, attempt, "warm-up failed"),
+        }
+    }
     if let Ok(broker) = std::env::var("AMQP_URL") {
         tokio::spawn(consumer::run(broker, store.clone()));
     }
