@@ -1,0 +1,177 @@
+@layer theme, base, components, utilities;
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/preflight.css' layer(base);
+@import 'tailwindcss/utilities.css';
+
+@import '@spartan-ng/brain/hlm-tailwind-preset.css';
+@import '@fontsource-variable/schibsted-grotesk';
+
+/* The interface is neutral on purpose: colour appears only where the engine made a decision. */
+:root {
+  color-scheme: light;
+  --font-sans: 'Schibsted Grotesk Variable', 'Segoe UI', system-ui, sans-serif;
+  --radius: 0.5rem;
+
+  --background: oklch(0.975 0.002 250);
+  --foreground: oklch(0.21 0.015 260);
+  --card: oklch(1 0 0);
+  --card-foreground: var(--foreground);
+  --popover: oklch(1 0 0);
+  --popover-foreground: var(--foreground);
+  --primary: oklch(0.24 0.02 260);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.945 0.004 250);
+  --secondary-foreground: var(--foreground);
+  --muted: oklch(0.955 0.003 250);
+  --muted-foreground: oklch(0.47 0.015 260);
+  --accent: oklch(0.935 0.006 250);
+  --accent-foreground: var(--foreground);
+  --destructive: oklch(0.505 0.2 27);
+  --border: oklch(0.9 0.006 250);
+  --input: oklch(0.86 0.008 250);
+  --ring: oklch(0.45 0.09 260);
+
+  --approved-text: #166534;
+  --approved-soft: #dcfce7;
+  --held-text: #92400e;
+  --held-soft: #fef3c7;
+  --held-fill: #d97706;
+  --declined-text: #991b1b;
+  --declined-soft: #fee2e2;
+  --declined-fill: #b91c1c;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+
+    --background: oklch(0.17 0.006 260);
+    --foreground: oklch(0.95 0.004 250);
+    --card: oklch(0.21 0.006 260);
+    --popover: oklch(0.21 0.006 260);
+    --primary: oklch(0.93 0.004 250);
+    --primary-foreground: oklch(0.21 0.015 260);
+    --secondary: oklch(0.27 0.008 260);
+    --muted: oklch(0.26 0.007 260);
+    --muted-foreground: oklch(0.74 0.012 260);
+    --accent: oklch(0.29 0.01 260);
+    --destructive: oklch(0.7 0.17 25);
+    --border: oklch(1 0 0 / 12%);
+    --input: oklch(1 0 0 / 20%);
+    --ring: oklch(0.75 0.08 260);
+
+    --approved-text: #86efac;
+    --approved-soft: #12301f;
+    --held-text: #fcd34d;
+    --held-soft: #36260a;
+    --held-fill: #c98500;
+    --declined-text: #fca5a5;
+    --declined-soft: #3b1415;
+    --declined-fill: #d94141;
+  }
+}
+
+@theme inline {
+  --color-approved: var(--approved-text);
+  --color-approved-soft: var(--approved-soft);
+  --color-held: var(--held-text);
+  --color-held-soft: var(--held-soft);
+  --color-held-fill: var(--held-fill);
+  --color-declined: var(--declined-text);
+  --color-declined-soft: var(--declined-soft);
+  --color-declined-fill: var(--declined-fill);
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+
+  body {
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    min-width: 0;
+  }
+
+  h1 {
+    font-size: 1.375rem;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+    line-height: 1.25;
+    text-wrap: balance;
+  }
+
+  h2 {
+    font-size: 1rem;
+    font-weight: 650;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  main:focus {
+    outline: none;
+  }
+}
+
+@layer components {
+  .skip {
+    position: absolute;
+    left: 0.75rem;
+    top: -4rem;
+    z-index: 30;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 0.5rem 0.75rem;
+  }
+
+  .skip:focus {
+    top: 0.75rem;
+  }
+
+  .link {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  /* A payment that has just arrived is marked once. Nothing else moves. */
+  .arrived {
+    animation: arrived 1200ms ease-out;
+  }
+
+  @keyframes arrived {
+    from {
+      background: color-mix(in oklab, var(--foreground) 12%, transparent);
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@media (forced-colors: active) {
+  .bar-held,
+  .bar-declined {
+    fill: CanvasText;
+    stroke: CanvasText;
+  }
+
+  .bar-held {
+    fill: Canvas;
+  }
+}
