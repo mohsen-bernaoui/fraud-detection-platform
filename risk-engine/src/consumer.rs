@@ -26,6 +26,11 @@ struct CaseResolved {
     verdict: String,
 }
 
+/// Data errors and constraint violations repeat for ever; anything else may pass.
+fn hopeless_code(sqlstate: Option<&str>) -> bool {
+    sqlstate.is_some_and(|code| code.starts_with("22") || code.starts_with("23"))
+}
+
 /// Consumes for ever, reconnecting when the broker goes away.
 pub async fn run(url: String, store: Store) {
     loop {
@@ -126,8 +131,15 @@ async fn consume(url: &str, store: &Store) -> lapin::Result<()> {
             Ok(()) => {
                 delivery.ack(BasicAckOptions::default()).await?;
             }
+            Err(error)
+                if hopeless_code(error.as_database_error().and_then(|e| e.code()).as_deref()) =>
+            {
+                tracing::error!(%error, "the database refuses this verdict, dead-lettered");
+                delivery.nack(refuse(false)).await?;
+            }
             Err(error) => {
-                // The broker dead-letters it after five tries.
+                // An outage. RabbitMQ does not count this against the delivery limit, so the
+                // verdict waits until the database is back.
                 tracing::warn!(%error, "could not record a verdict, will retry");
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 delivery.nack(refuse(true)).await?;
@@ -135,4 +147,18 @@ async fn consume(url: &str, store: &Store) -> lapin::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hopeless_code;
+
+    #[test]
+    fn only_bad_data_is_given_up_on() {
+        assert!(hopeless_code(Some("22021")) && hopeless_code(Some("23514")));
+        // Shutting down, serialization failure, and no answer at all.
+        assert!(
+            !hopeless_code(Some("57P01")) && !hopeless_code(Some("40001")) && !hopeless_code(None)
+        );
+    }
 }

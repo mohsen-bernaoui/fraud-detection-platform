@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	amqp "github.com/rabbitmq/amqp091-go"
 )
 
@@ -29,6 +31,14 @@ var workQueues = map[string]string{
 
 // ErrPoison marks a message that will never succeed; it goes straight to the dead-letter queue.
 var ErrPoison = errors.New("unreadable message")
+
+// hopeless reports an error that would repeat for ever because the message itself is wrong:
+// unreadable, or data the database refuses. Anything else is an outage, and waits.
+func hopeless(err error) bool {
+	var failure *pgconn.PgError
+	return errors.Is(err, ErrPoison) ||
+		errors.As(err, &failure) && (strings.HasPrefix(failure.Code, "22") || strings.HasPrefix(failure.Code, "23"))
+}
 
 // declare creates every exchange and queue, so nothing published is lost because a consumer
 // has not started yet.
@@ -165,8 +175,9 @@ func forever(ctx context.Context, what string, session func() error) {
 	}
 }
 
-// Consume handles one message at a time from a work queue. A message that fails is redelivered,
-// and dead-lettered after five tries; ErrPoison is dead-lettered at once.
+// Consume handles one message at a time from a work queue. A hopeless message is dead-lettered at
+// once. Any other failure puts the message back until it works: RabbitMQ does not count that
+// against the delivery limit, which only stops messages that keep crashing their consumer.
 func Consume(ctx context.Context, url, queue string, handle func(context.Context, []byte) error) {
 	forever(ctx, queue, func() error {
 		connection, channel, err := open(url)
@@ -194,7 +205,7 @@ func Consume(ctx context.Context, url, queue string, handle func(context.Context
 				if err != nil {
 					return err
 				}
-			case errors.Is(err, ErrPoison):
+			case hopeless(err):
 				slog.Error("message dead-lettered", "queue", queue, "error", err)
 				if err := delivery.Nack(false, false); err != nil {
 					return err
