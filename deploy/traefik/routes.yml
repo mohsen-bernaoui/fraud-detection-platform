@@ -1,0 +1,40 @@
+# No buffering middleware anywhere: it would hold back the live stream. Each service caps
+# request bodies itself.
+http:
+  routers:
+    payments:
+      rule: "PathPrefix(`/api/payments`)"
+      service: payments
+      middlewares: [payments-limit]
+    sign-in:
+      rule: "Path(`/api/auth/login`)"
+      service: cases
+      middlewares: [sign-in-limit]
+    api:
+      rule: "PathPrefix(`/api/`)"
+      service: cases
+    web:
+      rule: "PathPrefix(`/`)"
+      service: web
+      middlewares: [secure-headers]
+  services:
+    payments:
+      loadBalancer:
+        servers: [{ url: "http://payments:8080" }]
+    cases:
+      loadBalancer:
+        servers: [{ url: "http://cases:8080" }]
+    web:
+      loadBalancer:
+        servers: [{ url: "http://web:8080" }]
+  middlewares:
+    payments-limit:
+      rateLimit: { average: 100, burst: 200 }
+    sign-in-limit:
+      rateLimit: { average: 1, period: 2s, burst: 10 }
+    secure-headers:
+      headers:
+        frameDeny: true
+        contentTypeNosniff: true
+        referrerPolicy: no-referrer
+        contentSecurityPolicy: "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'self'; connect-src 'self'; frame-ancestors 'none'"

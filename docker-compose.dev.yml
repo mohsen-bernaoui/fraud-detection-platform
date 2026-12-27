@@ -1,0 +1,6 @@
+# Publishes the database and broker so tests can reach them from the host.
+services:
+  db:
+    ports: ["127.0.0.1:5440:5433"]
+  broker:
+    ports: ["127.0.0.1:5680:5672"]

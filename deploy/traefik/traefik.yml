@@ -1,0 +1,10 @@
+# Static settings. Routes live in routes.yml, so Traefik never needs the Docker socket.
+entryPoints:
+  web:
+    address: ":8080"
+providers:
+  file:
+    filename: /etc/traefik/routes.yml
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false

@@ -1,0 +1,130 @@
+# docker compose up --build, then open http://localhost:8400
+name: fraud-detection
+
+x-service: &service
+  restart: unless-stopped
+  security_opt: [no-new-privileges:true]
+
+x-tracing: &tracing
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4317
+
+services:
+  db:
+    image: yugabytedb/yugabyte:2025.2.9.1-b3
+    hostname: db
+    # One node, so clock skew between nodes cannot happen; Docker Desktop clock jumps would
+    # otherwise kill the server. Do not copy these two flags to a real cluster.
+    command: >
+      bin/yugabyted start --background=false --ui=false --advertise_address=db
+      --base_dir=/var/lib/yugabyte --initial_scripts_dir=/init
+      --tserver_flags=ysql_num_shards_per_tserver=1,max_clock_skew_usec=2000000,fail_on_out_of_range_clock_skew=false
+      --master_flags=max_clock_skew_usec=2000000,fail_on_out_of_range_clock_skew=false
+    environment:
+      # Setting a password switches on password authentication.
+      YSQL_PASSWORD: ${DB_ADMIN_PASSWORD:-admin_local}
+    volumes:
+      - db-data:/var/lib/yugabyte
+      - ./deploy/db:/init:ro
+    healthcheck:
+      # Ready once the last database from init.sql accepts its owner.
+      test: ["CMD-SHELL", "PGPASSWORD=cases_local bin/ysqlsh -h db -U cases -d cases -c 'select 1'"]
+      interval: 5s
+      timeout: 10s
+      retries: 60
+      start_period: 20s
+
+  broker:
+    image: rabbitmq:4.3-management-alpine
+    hostname: broker
+    environment:
+      RABBITMQ_DEFAULT_USER: fraud
+      RABBITMQ_DEFAULT_PASS: ${BROKER_PASSWORD:-fraud_local}
+    ports: ["127.0.0.1:15673:15672"]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    ports: ["127.0.0.1:16690:16686"]
+
+  risk-engine:
+    <<: *service
+    build:
+      context: .
+      dockerfile: risk-engine/Dockerfile
+    environment:
+      <<: *tracing
+      DATABASE_URL: postgres://risk:risk_local@db:5433/risk
+      AMQP_URL: amqp://fraud:${BROKER_PASSWORD:-fraud_local}@broker:5672/%2f
+      SEED_DEMO: "true"
+    healthcheck:
+      test: ["CMD", "/risk-engine", "health"]
+      interval: 3s
+      retries: 60
+    depends_on:
+      db: { condition: service_healthy }
+      broker: { condition: service_healthy }
+
+  payments:
+    <<: *service
+    build:
+      context: services
+      args: { SERVICE: payments }
+    environment:
+      <<: *tracing
+      DATABASE_URL: postgres://payments:payments_local@db:5433/payments
+      AMQP_URL: amqp://fraud:${BROKER_PASSWORD:-fraud_local}@broker:5672/
+      ENGINE_ADDR: risk-engine:50051
+      # merchant id : api key, comma separated
+      API_KEYS: demo-shop:${MERCHANT_API_KEY:-demo-merchant-key}
+    depends_on:
+      db: { condition: service_healthy }
+      broker: { condition: service_healthy }
+      risk-engine: { condition: service_healthy }
+
+  cases:
+    <<: *service
+    build:
+      context: services
+      args: { SERVICE: cases }
+    environment:
+      <<: *tracing
+      DATABASE_URL: postgres://cases:cases_local@db:5433/cases
+      AMQP_URL: amqp://fraud:${BROKER_PASSWORD:-fraud_local}@broker:5672/
+      ENGINE_ADDR: risk-engine:50051
+      SIMULATOR_URL: http://simulator:8080
+      # Without a secret a random one is made at start, which signs everyone out on restart.
+      JWT_SECRET: ${JWT_SECRET:-}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-demo1234}
+    depends_on:
+      db: { condition: service_healthy }
+      broker: { condition: service_healthy }
+
+  simulator:
+    <<: *service
+    build:
+      context: services
+      args: { SERVICE: simulator }
+    environment:
+      PAYMENTS_URL: http://payments:8080
+      API_KEY: ${MERCHANT_API_KEY:-demo-merchant-key}
+      PAYMENTS_PER_SECOND: ${PAYMENTS_PER_SECOND:-1}
+    depends_on: [payments]
+
+  web:
+    <<: *service
+    build: web
+
+  gateway:
+    <<: *service
+    image: traefik:v3.8
+    command: ["--configFile=/etc/traefik/traefik.yml"]
+    volumes: ["./deploy/traefik:/etc/traefik:ro"]
+    ports: ["127.0.0.1:8400:8080"]
+    depends_on: [web, payments, cases]
+
+volumes:
+  db-data:
