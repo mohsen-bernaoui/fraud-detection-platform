@@ -84,15 +84,18 @@ fn action_name(action: Action) -> &'static str {
     }
 }
 
-/// Kept open from the start. A YugabyteDB connection loads the catalog on its first queries,
-/// which takes longer than a payment may wait.
-const WARM_CONNECTIONS: u32 = 5;
+/// The pool is this size from start to finish. A YugabyteDB connection loads the catalog on its
+/// first queries, which takes longer than a payment may wait, so none are opened under load or
+/// replaced for their age.
+const CONNECTIONS: u32 = 10;
 
 impl Store {
     pub async fn connect(url: &str) -> Result<Self> {
         let pool = PgPoolOptions::new()
-            .max_connections(20)
-            .min_connections(WARM_CONNECTIONS)
+            .max_connections(CONNECTIONS)
+            .min_connections(CONNECTIONS)
+            .max_lifetime(None)
+            .idle_timeout(None)
             .acquire_timeout(Duration::from_secs(5))
             .connect(url)
             .await?;
@@ -123,11 +126,11 @@ impl Store {
         Ok(Self { pool })
     }
 
-    /// Runs the real scoring path on every idle connection, so the first payments after a start
+    /// Runs the real scoring path once per connection, so the first payments after a start
     /// are not the ones that pay for loading the catalog.
     pub async fn warm_up(&self) -> Result<()> {
         let at = OffsetDateTime::now_utc();
-        let payments: Vec<Payment> = (0..WARM_CONNECTIONS)
+        let payments: Vec<Payment> = (0..CONNECTIONS)
             .map(|n| Payment {
                 id: format!("warm-up-{}-{n}", at.unix_timestamp_nanos()),
                 card_token: "warm-up".into(),
@@ -145,6 +148,11 @@ impl Store {
             .execute(&self.pool)
             .await?;
         Ok(())
+    }
+
+    /// Connections open right now.
+    pub fn connections(&self) -> u32 {
+        self.pool.size()
     }
 
     /// Gives 500 demo cards a month of ordinary history. The simulator uses the same formulas.

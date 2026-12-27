@@ -197,3 +197,17 @@ async fn warming_up_leaves_no_payments_behind() {
             .expect("count");
     assert_eq!(left, 0);
 }
+
+#[tokio::test]
+#[ignore = "needs a database"]
+async fn a_burst_opens_no_new_connections() {
+    let store = store().await;
+    store.warm_up().await.expect("warm-up");
+    let before = store.connections();
+    let burst: Vec<Payment> = (0..20).map(|_| payment("steady", "steady")).collect();
+    for verdict in join_all(burst.iter().map(|p| store.score(p))).await {
+        verdict.expect("scored");
+    }
+    // A new connection is too slow to open while a payment waits.
+    assert_eq!(store.connections(), before);
+}
