@@ -211,3 +211,18 @@ async fn a_burst_opens_no_new_connections() {
     // A new connection is too slow to open while a payment waits.
     assert_eq!(store.connections(), before);
 }
+
+#[tokio::test]
+#[ignore = "needs a database"]
+async fn an_interrupted_migration_is_finished_on_the_next_start() {
+    store().await;
+    let url = std::env::var("TEST_DATABASE_URL").expect(NEEDS_DB);
+    let pool = sqlx::PgPool::connect(&url).await.expect("connect");
+    // YugabyteDB keeps tables made by a transaction that rolled back, so a migration can stop
+    // with its tables there and nothing recorded.
+    sqlx::query("DELETE FROM _sqlx_migrations")
+        .execute(&pool)
+        .await
+        .expect("forget the migration");
+    Store::connect(&url).await.expect("starts again");
+}

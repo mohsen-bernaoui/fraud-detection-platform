@@ -1,5 +1,7 @@
 -- +goose Up
-CREATE TABLE payments (
+-- IF NOT EXISTS: YugabyteDB keeps tables made by a transaction that rolled back, so an
+-- interrupted migration has to be able to run again.
+CREATE TABLE IF NOT EXISTS payments (
     id              text PRIMARY KEY,
     merchant_id     text NOT NULL,
     idempotency_key text NOT NULL,
@@ -18,7 +20,7 @@ CREATE TABLE payments (
     UNIQUE (merchant_id, idempotency_key)
 );
 
-CREATE TABLE outbox (
+CREATE TABLE IF NOT EXISTS outbox (
     id          bigserial PRIMARY KEY,
     routing_key text NOT NULL,
     payload     jsonb NOT NULL,

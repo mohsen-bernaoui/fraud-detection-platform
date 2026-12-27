@@ -164,3 +164,28 @@ func TestAPoisonMessageIsSetAsideAndTheNextOneStillArrives(t *testing.T) {
 		}
 	}
 }
+
+// YugabyteDB keeps tables made by a transaction that rolled back, so a migration can stop with
+// its tables there and nothing recorded. The next start has to finish it.
+func TestAnInterruptedMigrationIsFinishedOnTheNextStart(t *testing.T) {
+	migrations, err := fs.Sub(migrationFiles, "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	url := os.Getenv("TEST_DATABASE_URL")
+	pool, err := platform.Database(ctx, url, migrations)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if _, err := pool.Exec(ctx, "DELETE FROM goose_db_version WHERE version_id > 0"); err != nil {
+		t.Fatal(err)
+	}
+	again, err := platform.Database(ctx, url, migrations)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again.Close()
+}
