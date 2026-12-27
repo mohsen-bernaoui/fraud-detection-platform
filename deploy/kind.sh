@@ -29,7 +29,14 @@ kubectl --context "$context" apply -k deploy
 
 for workload in statefulset/db statefulset/broker deployment/risk-engine deployment/payments \
   deployment/cases deployment/simulator deployment/web deployment/gateway; do
-  kubectl --context "$context" -n $ns rollout status "$workload" --timeout=900s
+  kubectl --context "$context" -n $ns rollout status "$workload" --timeout=900s || {
+    echo "== $workload did not become ready"
+    kubectl --context "$context" -n $ns get pods -o wide || true
+    kubectl --context "$context" -n $ns describe pods -l "app=${workload#*/}" || true
+    kubectl --context "$context" -n $ns logs "$workload" --tail=60 || true
+    kubectl --context "$context" -n $ns logs "$workload" --previous --tail=60 || true
+    exit 1
+  }
 done
 
 echo
