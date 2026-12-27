@@ -30,7 +30,16 @@ Traces are at <http://localhost:16690>. The first start builds every image and t
 
 | Why a payment was flagged | What a rule change would do |
 | --- | --- |
-| ![A declined payment with its three reasons](docs/case.png) | ![A preview comparing current and proposed rule outcomes](docs/rules.png) |
+| ![A declined payment with its three reasons and the model's estimate](docs/case.png) | ![A preview comparing current and proposed rule outcomes](docs/rules.png) |
+
+## A second opinion from a model
+
+Each payment also gets an estimate from a small model, shown on the case beside the rules' reasons. It is
+advisory: it changes no decision and the merchant never sees it. On 3,000 held-out invented payments, flagging as
+many as the rules do, it found 56 of 88 frauds against the rules' 47. The data is simulated, so this shows the
+pipeline, not real-world accuracy. See the [model card](ml/MODEL_CARD.md).
+
+Python trains it and Rust applies it. A test checks that both give the same estimate for every held-out payment.
 
 ## Architecture
 
@@ -107,6 +116,7 @@ CI runs on every push to `main` and on every pull request:
 - **Rust**: rule unit tests, and tests against a real YugabyteDB.
 - **Go**: integration tests against real YugabyteDB and RabbitMQ, with the race detector.
 - **Angular**: unit tests and a production build.
+- **Model**: Python tests, and a fresh training run must still match the committed weights.
 - **End to end**: Playwright drives the whole platform in Docker, with [axe](https://github.com/dequelabs/axe-core) accessibility checks in light and dark themes.
 - **Kubernetes**: deploys to a `kind` cluster and sends a payment through it.
 - **Dependencies**: `govulncheck`, `cargo audit` and `npm audit`.
@@ -134,7 +144,7 @@ The manifests in `deploy/` run two replicas each of the payment and review servi
 
 This is a portfolio project, built to run on one machine.
 
-- The rules are written by hand. There is no trained model.
+- The rules are written by hand and make every decision. The model only advises, and has been tested on invented data alone.
 - The database and the broker are single nodes.
 - If the payments service dies between saving a payment and scoring it, the payment stays unscored until the shop retries.
 - If the engine answers after the one second timeout, the payment is held while the engine's history records its own decision.

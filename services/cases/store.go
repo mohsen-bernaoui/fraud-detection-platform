@@ -37,6 +37,7 @@ type payment struct {
 	Action     string          `json:"action"`
 	Score      int32           `json:"score"`
 	Reasons    []events.Reason `json:"reasons"`
+	ModelRisk  *int32          `json:"model_risk,omitempty"`
 	Status     string          `json:"status,omitempty"`
 	Version    int             `json:"version,omitempty"`
 	ResolvedBy string          `json:"resolved_by,omitempty"`
@@ -45,7 +46,7 @@ type payment struct {
 
 const selectPayment = `SELECT p.id, p.merchant_id, p.category, p.card_token, p.card_last4, p.device_id, p.country,
 	p.amount_cents, p.at, p.action, p.score, p.reasons,
-	coalesce(c.status, ''), coalesce(c.version, 0), coalesce(c.resolved_by, ''), c.resolved_at
+	coalesce(c.status, ''), coalesce(c.version, 0), coalesce(c.resolved_by, ''), c.resolved_at, p.model_risk
 	FROM payments p LEFT JOIN cases c ON c.payment_id = p.id `
 
 func scanPayment(row pgx.CollectableRow) (payment, error) {
@@ -54,7 +55,7 @@ func scanPayment(row pgx.CollectableRow) (payment, error) {
 		reasons []byte
 	)
 	err := row.Scan(&p.ID, &p.MerchantID, &p.Category, &p.CardToken, &p.CardLast4, &p.DeviceID, &p.Country,
-		&p.Amount, &p.At, &p.Action, &p.Score, &reasons, &p.Status, &p.Version, &p.ResolvedBy, &p.ResolvedAt)
+		&p.Amount, &p.At, &p.Action, &p.Score, &reasons, &p.Status, &p.Version, &p.ResolvedBy, &p.ResolvedAt, &p.ModelRisk)
 	if err != nil {
 		return p, err
 	}
@@ -87,10 +88,10 @@ func (s store) record(ctx context.Context, e events.PaymentScored) (bool, error)
 	fresh := false
 	err = platform.Transaction(ctx, s.pool, func(tx pgx.Tx) error {
 		inserted, err := tx.Exec(ctx, `INSERT INTO payments
-			(id, merchant_id, category, card_token, card_last4, device_id, country, amount_cents, at, action, score, reasons)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) ON CONFLICT (id) DO NOTHING`,
+			(id, merchant_id, category, card_token, card_last4, device_id, country, amount_cents, at, action, score, reasons, model_risk)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) ON CONFLICT (id) DO NOTHING`,
 			e.PaymentID, e.MerchantID, e.Category, e.CardToken, e.CardLast4, e.DeviceID, e.Country,
-			e.Amount, e.At, e.Action, e.Score, reasons)
+			e.Amount, e.At, e.Action, e.Score, reasons, e.ModelRisk)
 		if err != nil {
 			return err
 		}

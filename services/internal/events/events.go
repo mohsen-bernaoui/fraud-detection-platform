@@ -28,6 +28,8 @@ type PaymentScored struct {
 	Action     string    `json:"action"`
 	Score      int32     `json:"score"`
 	Reasons    []Reason  `json:"reasons"`
+	// Advisory only. Absent when the engine could not be asked.
+	ModelRisk *int32 `json:"model_risk,omitempty"`
 }
 
 // CaseResolved carries an analyst's verdict, "fraud" or "legitimate", back to the engine.

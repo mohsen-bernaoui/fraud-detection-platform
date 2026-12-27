@@ -81,6 +81,20 @@ jobs:
           command -v cargo-audit || cargo install cargo-audit --locked
           cargo audit
 
+  ml:
+    name: Model checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -r ml/requirements.txt
+      - run: pytest -q
+        working-directory: ml
+      - run: python train.py --check
+        working-directory: ml
+
   web:
     name: Angular console
     runs-on: ubuntu-latest
@@ -155,7 +169,7 @@ jobs:
   publish:
     name: Publish images
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [go, rust, web, e2e, kubernetes]
+    needs: [go, rust, ml, web, e2e, kubernetes]
     runs-on: ubuntu-latest
     permissions:
       contents: read

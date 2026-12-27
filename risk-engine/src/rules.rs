@@ -44,6 +44,8 @@ pub struct Verdict {
     pub action: Action,
     pub score: i32,
     pub reasons: Vec<Reason>,
+    /// The model's advisory estimate, 0 to 100. Nothing below reads it to decide anything.
+    pub model_risk: i32,
 }
 
 /// The part of a rule an administrator can change.
@@ -190,6 +192,7 @@ pub fn evaluate(features: &Features, settings: &[Setting]) -> Verdict {
     // A confirmed fraudster is refused outright; no rule setting can switch that off.
     if features.blocklisted {
         return Verdict {
+            model_risk: crate::model::risk(features),
             action: Action::Decline,
             score: 100,
             reasons: vec![Reason {
@@ -218,6 +221,7 @@ pub fn evaluate(features: &Features, settings: &[Setting]) -> Verdict {
         _ => Action::Approve,
     };
     Verdict {
+        model_risk: crate::model::risk(features),
         action,
         score,
         reasons,

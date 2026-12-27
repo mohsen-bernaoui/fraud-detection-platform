@@ -257,7 +257,7 @@ impl Store {
     }
 
     async fn stored(&self, payment_id: &str) -> Result<Option<Verdict>> {
-        let row = sqlx::query("SELECT action, score, reasons FROM history WHERE payment_id = $1 AND action IS NOT NULL")
+        let row = sqlx::query("SELECT action, score, reasons, features FROM history WHERE payment_id = $1 AND action IS NOT NULL")
             .bind(payment_id)
             .fetch_optional(&self.pool)
             .await?;
@@ -272,6 +272,7 @@ impl Store {
                 action,
                 score: row.try_get("score")?,
                 reasons: reasons.0,
+                model_risk: crate::model::risk(&row.try_get::<Json<Features>, _>("features")?.0),
             })
         })
         .transpose()

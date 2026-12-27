@@ -52,6 +52,11 @@ interface Detail {
               <li>No rule was tripped.</li>
             }
           </ul>
+          @if (p.model_risk !== undefined) {
+            <h3 class="mt-4 text-sm font-semibold">Second opinion</h3>
+            <p class="mt-1 text-sm">A trained model puts the chance of fraud at {{ p.model_risk >= 100 ? 'over 99' : p.model_risk < 1 ? 'under 1' : p.model_risk }} in 100.</p>
+            <p class="mt-1 text-sm text-muted-foreground">It learnt from simulated payments. The rules above made the decision; this did not.</p>
+          }
         </section>
         <dl class="grid content-start gap-x-4 gap-y-1 rounded-lg border bg-card p-4 text-sm [grid-template-columns:auto_1fr] wrap-anywhere">
           <dt class="text-muted-foreground">Time</dt><dd>{{ p.at | date: 'd MMM, HH:mm:ss' }}</dd>

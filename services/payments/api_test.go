@@ -180,6 +180,48 @@ func TestDuplicatesArrivingTogether(t *testing.T) {
 	}
 }
 
+type opinionated struct {
+	riskpb.UnimplementedRiskEngineServer
+}
+
+func (opinionated) Score(context.Context, *riskpb.ScoreRequest) (*riskpb.ScoreResponse, error) {
+	risk := int32(83)
+	return &riskpb.ScoreResponse{Action: riskpb.Action_ACTION_APPROVE, ModelRisk: &risk}, nil
+}
+
+// The model's estimate is for analysts: it travels with the event and never reaches the merchant.
+func TestModelEstimateGoesToAnalystsOnly(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := grpc.NewServer()
+	riskpb.RegisterRiskEngineServer(server, opinionated{})
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(server.Stop)
+	a := setup(t, engineAt(t, listener.Addr().String()))
+
+	request := httptest.NewRequest(http.MethodPost, "/api/payments", strings.NewReader(body))
+	request.Header.Set("X-API-Key", "test-key-123")
+	request.Header.Set("Idempotency-Key", uuid.NewString())
+	recorder := httptest.NewRecorder()
+	a.routes().ServeHTTP(recorder, request)
+	var got response
+	if err := json.Unmarshal(recorder.Body.Bytes(), &got); err != nil || got.Action != "approve" {
+		t.Fatalf("got %s %v", recorder.Body, err)
+	}
+	if strings.Contains(recorder.Body.String(), "model_risk") {
+		t.Fatalf("the merchant was told the model's estimate: %s", recorder.Body)
+	}
+
+	var sent *int32
+	err = a.store.pool.QueryRow(context.Background(),
+		"SELECT (payload->>'model_risk')::int FROM outbox WHERE payload->>'payment_id' = $1", got.PaymentID).Scan(&sent)
+	if err != nil || sent == nil || *sent != 83 {
+		t.Fatalf("the event carries %v %v", sent, err)
+	}
+}
+
 func TestEngineDownHoldsThePayment(t *testing.T) {
 	a := setup(t, engineAt(t, "127.0.0.1:1"))
 	status, got := post(a, "test-key-123", uuid.NewString(), body)

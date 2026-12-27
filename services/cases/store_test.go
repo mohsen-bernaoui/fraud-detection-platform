@@ -79,6 +79,26 @@ func TestRedeliveryMakesOneCaseAndApprovalsMakeNone(t *testing.T) {
 	}
 }
 
+func TestModelEstimateIsKeptWhenThereIsOne(t *testing.T) {
+	s, _ := setup(t)
+	risk := int32(83)
+	with, without := scored("review"), scored("review")
+	with.ModelRisk = &risk
+	for _, event := range []events.PaymentScored{with, without} {
+		if _, err := s.record(context.Background(), event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	found, _, err := s.find(context.Background(), with.PaymentID)
+	if err != nil || found.ModelRisk == nil || *found.ModelRisk != 83 {
+		t.Fatalf("got %v %v", found.ModelRisk, err)
+	}
+	found, _, err = s.find(context.Background(), without.PaymentID)
+	if err != nil || found.ModelRisk != nil {
+		t.Fatalf("an estimate appeared from nowhere: %v %v", found.ModelRisk, err)
+	}
+}
+
 func TestTwoAnalystsCannotBothResolve(t *testing.T) {
 	s, _ := setup(t)
 	for range 5 {

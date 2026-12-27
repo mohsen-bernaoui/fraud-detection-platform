@@ -1,5 +1,6 @@
 pub mod consumer;
 pub mod history;
+pub mod model;
 pub mod rules;
 pub mod service;
 pub mod store;

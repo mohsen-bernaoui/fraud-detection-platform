@@ -43,6 +43,8 @@ message ScoreResponse {
   Action action = 1;
   int32 score = 2;
   repeated Reason reasons = 3;
+  // A trained model's own estimate, 0 to 100, for analysts. It never changes the action.
+  optional int32 model_risk = 4;
 }
 
 message Rule {

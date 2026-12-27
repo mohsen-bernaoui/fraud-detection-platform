@@ -1,0 +1,14 @@
+{
+  "trained_on": "generated data, ml/generate.py seed 11",
+  "intercept": -7.268838,
+  "weights": {
+    "extra_payments": 1.921103,
+    "extra_cards": 5.864296,
+    "amount": 0.535152,
+    "amount_vs_usual": 0.70766,
+    "no_history": 0.993769,
+    "recent_country_change": 9.023815,
+    "new_device": 2.359572,
+    "risky_category": 2.06802
+  }
+}

@@ -92,6 +92,7 @@ fn response(verdict: Verdict) -> pb::ScoreResponse {
     pb::ScoreResponse {
         action: action.into(),
         score: verdict.score,
+        model_risk: Some(verdict.model_risk),
         reasons: verdict
             .reasons
             .into_iter()

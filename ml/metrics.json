@@ -1,0 +1,8 @@
+{
+  "payments_train": 40000,
+  "payments_test": 3000,
+  "frauds_test": 88,
+  "average_precision": 0.761,
+  "average_precision_of_guessing": 0.029,
+  "roc_auc": 0.968
+}

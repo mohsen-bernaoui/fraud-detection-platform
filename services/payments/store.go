@@ -76,8 +76,8 @@ func (s store) decide(ctx context.Context, p record, answer decision) (decision,
 	err = platform.Transaction(ctx, s.pool, func(tx pgx.Tx) error {
 		final = answer
 		updated, err := tx.Exec(ctx,
-			"UPDATE payments SET action = $2, score = $3, reasons = $4 WHERE id = $1 AND action IS NULL",
-			p.ID, answer.Action, answer.Score, reasons)
+			"UPDATE payments SET action = $2, score = $3, reasons = $4, model_risk = $5 WHERE id = $1 AND action IS NULL",
+			p.ID, answer.Action, answer.Score, reasons, answer.ModelRisk)
 		if err != nil {
 			return err
 		}
@@ -101,6 +101,7 @@ func (s store) decide(ctx context.Context, p record, answer decision) (decision,
 			Action:     answer.Action,
 			Score:      answer.Score,
 			Reasons:    answer.Reasons,
+			ModelRisk:  answer.ModelRisk,
 		})
 	})
 	if err == nil {

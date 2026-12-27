@@ -6,3 +6,6 @@ dist/
 services/bin/
 test-results/
 playwright-report/
+__pycache__/
+.pytest_cache/
+.codegraph/

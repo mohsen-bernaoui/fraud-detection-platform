@@ -21,6 +21,8 @@ export interface Payment {
   action: Action;
   score: number;
   reasons: Reason[];
+  /** A trained model's estimate out of 100. Advisory, and missing when the engine could not be asked. */
+  model_risk?: number;
   /** Missing when nobody has to look at the payment. */
   status?: CaseStatus;
   version?: number;

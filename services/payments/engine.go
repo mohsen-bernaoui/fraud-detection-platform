@@ -16,6 +16,8 @@ type decision struct {
 	Action  string          `json:"action"`
 	Score   int32           `json:"score"`
 	Reasons []events.Reason `json:"reasons"`
+	// The model's advisory estimate. It goes to analysts through the event, never to the merchant.
+	ModelRisk *int32 `json:"-"`
 }
 
 // score asks the engine. When it cannot answer the payment is held for a person; a payment is
@@ -43,6 +45,8 @@ func score(ctx context.Context, engine riskpb.RiskEngineClient, p record) decisi
 		Action:  strings.ToLower(strings.TrimPrefix(answer.Action.String(), "ACTION_")),
 		Score:   answer.Score,
 		Reasons: []events.Reason{},
+
+		ModelRisk: answer.ModelRisk,
 	}
 	for _, reason := range answer.Reasons {
 		result.Reasons = append(result.Reasons, events.Reason{Rule: reason.Rule, Detail: reason.Detail, Points: reason.Points})

@@ -227,10 +227,12 @@ func (x *Reason) GetPoints() int32 {
 }
 
 type ScoreResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Action        Action                 `protobuf:"varint,1,opt,name=action,proto3,enum=risk.v1.Action" json:"action,omitempty"`
-	Score         int32                  `protobuf:"varint,2,opt,name=score,proto3" json:"score,omitempty"`
-	Reasons       []*Reason              `protobuf:"bytes,3,rep,name=reasons,proto3" json:"reasons,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Action  Action                 `protobuf:"varint,1,opt,name=action,proto3,enum=risk.v1.Action" json:"action,omitempty"`
+	Score   int32                  `protobuf:"varint,2,opt,name=score,proto3" json:"score,omitempty"`
+	Reasons []*Reason              `protobuf:"bytes,3,rep,name=reasons,proto3" json:"reasons,omitempty"`
+	// A trained model's own estimate, 0 to 100, for analysts. It never changes the action.
+	ModelRisk     *int32 `protobuf:"varint,4,opt,name=model_risk,json=modelRisk,proto3,oneof" json:"model_risk,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -284,6 +286,13 @@ func (x *ScoreResponse) GetReasons() []*Reason {
 		return x.Reasons
 	}
 	return nil
+}
+
+func (x *ScoreResponse) GetModelRisk() int32 {
+	if x != nil && x.ModelRisk != nil {
+		return *x.ModelRisk
+	}
+	return 0
 }
 
 type Rule struct {
@@ -776,11 +785,14 @@ const file_risk_v1_risk_proto_rawDesc = "" +
 	"\x06Reason\x12\x12\n" +
 	"\x04rule\x18\x01 \x01(\tR\x04rule\x12\x16\n" +
 	"\x06detail\x18\x02 \x01(\tR\x06detail\x12\x16\n" +
-	"\x06points\x18\x03 \x01(\x05R\x06points\"y\n" +
+	"\x06points\x18\x03 \x01(\x05R\x06points\"\xac\x01\n" +
 	"\rScoreResponse\x12'\n" +
 	"\x06action\x18\x01 \x01(\x0e2\x0f.risk.v1.ActionR\x06action\x12\x14\n" +
 	"\x05score\x18\x02 \x01(\x05R\x05score\x12)\n" +
-	"\areasons\x18\x03 \x03(\v2\x0f.risk.v1.ReasonR\areasons\"\xdf\x01\n" +
+	"\areasons\x18\x03 \x03(\v2\x0f.risk.v1.ReasonR\areasons\x12\"\n" +
+	"\n" +
+	"model_risk\x18\x04 \x01(\x05H\x00R\tmodelRisk\x88\x01\x01B\r\n" +
+	"\v_model_risk\"\xdf\x01\n" +
 	"\x04Rule\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12 \n" +
@@ -883,6 +895,7 @@ func file_risk_v1_risk_proto_init() {
 	if File_risk_v1_risk_proto != nil {
 		return
 	}
+	file_risk_v1_risk_proto_msgTypes[2].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
