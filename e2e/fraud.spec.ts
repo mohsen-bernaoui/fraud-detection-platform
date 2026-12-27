@@ -22,6 +22,8 @@ async function signIn(page: Page, user: string) {
 async function accessible(page: Page) {
   for (const colorScheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme });
+    // Colours fade between themes; a scan taken halfway measures neither of them.
+    await page.waitForFunction(() => !document.getAnimations().some((a) => a instanceof CSSTransition));
     const { violations } = await new AxeBuilder({ page }).analyze();
     expect(violations.map((v) => `${colorScheme} ${v.id}: ${v.nodes[0]?.target}`)).toEqual([]);
   }
