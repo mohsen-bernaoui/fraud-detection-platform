@@ -1,0 +1,138 @@
+//! Learns from analysts: consumes `case.resolved` so confirmed fraud is blocked from then on.
+
+use crate::store::Store;
+use futures_util::StreamExt;
+use lapin::{
+    Channel, Connection, ConnectionProperties, ExchangeKind,
+    options::{
+        BasicAckOptions, BasicConsumeOptions, BasicNackOptions, BasicQosOptions,
+        ExchangeDeclareOptions, QueueBindOptions, QueueDeclareOptions,
+    },
+    types::{AMQPValue, FieldTable},
+};
+use serde::Deserialize;
+use std::time::Duration;
+
+const EVENTS: &str = "fraud.events";
+const DEAD_LETTERS: &str = "fraud.dlx";
+const QUEUE: &str = "risk.case-resolved";
+const ROUTING_KEY: &str = "case.resolved";
+
+#[derive(Deserialize)]
+struct CaseResolved {
+    payment_id: String,
+    card_token: String,
+    device_id: String,
+    verdict: String,
+}
+
+/// Consumes for ever, reconnecting when the broker goes away.
+pub async fn run(url: String, store: Store) {
+    loop {
+        if let Err(error) = consume(&url, &store).await {
+            tracing::warn!(%error, "broker connection lost, retrying");
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+}
+
+/// The same topology the Go services declare; the arguments have to match exactly.
+async fn declare(channel: &Channel) -> lapin::Result<()> {
+    let durable = ExchangeDeclareOptions {
+        durable: true,
+        ..Default::default()
+    };
+    for exchange in [EVENTS, DEAD_LETTERS] {
+        channel
+            .exchange_declare(
+                exchange.into(),
+                ExchangeKind::Topic,
+                durable,
+                FieldTable::default(),
+            )
+            .await?;
+    }
+    let mut arguments = FieldTable::default();
+    arguments.insert(
+        "x-queue-type".into(),
+        AMQPValue::LongString("quorum".into()),
+    );
+    arguments.insert(
+        "x-dead-letter-exchange".into(),
+        AMQPValue::LongString(DEAD_LETTERS.into()),
+    );
+    arguments.insert("x-delivery-limit".into(), AMQPValue::LongInt(5));
+    channel
+        .queue_declare(QUEUE.into(), QueueDeclareOptions::durable(), arguments)
+        .await?;
+
+    let dead = format!("{QUEUE}.dead");
+    channel
+        .queue_declare(
+            dead.as_str().into(),
+            QueueDeclareOptions::durable(),
+            FieldTable::default(),
+        )
+        .await?;
+    for (queue, exchange) in [(QUEUE, EVENTS), (dead.as_str(), DEAD_LETTERS)] {
+        channel
+            .queue_bind(
+                queue.into(),
+                exchange.into(),
+                ROUTING_KEY.into(),
+                QueueBindOptions::default(),
+                FieldTable::default(),
+            )
+            .await?;
+    }
+    Ok(())
+}
+
+async fn consume(url: &str, store: &Store) -> lapin::Result<()> {
+    let connection = Connection::connect(url, ConnectionProperties::default()).await?;
+    let channel = connection.create_channel().await?;
+    declare(&channel).await?;
+    channel.basic_qos(10, BasicQosOptions::default()).await?;
+    let mut deliveries = channel
+        .basic_consume(
+            QUEUE.into(),
+            "risk-engine".into(),
+            BasicConsumeOptions::default(),
+            FieldTable::default(),
+        )
+        .await?;
+
+    while let Some(delivery) = deliveries.next().await {
+        let delivery = delivery?;
+        let refuse = |requeue| BasicNackOptions {
+            requeue,
+            ..Default::default()
+        };
+        let Ok(event) = serde_json::from_slice::<CaseResolved>(&delivery.data) else {
+            tracing::error!("unreadable case.resolved message, dead-lettered");
+            delivery.nack(refuse(false)).await?;
+            continue;
+        };
+        let fraud = event.verdict == "fraud";
+        match store
+            .resolve(
+                &event.payment_id,
+                &event.card_token,
+                &event.device_id,
+                fraud,
+            )
+            .await
+        {
+            Ok(()) => {
+                delivery.ack(BasicAckOptions::default()).await?;
+            }
+            Err(error) => {
+                // The broker dead-letters it after five tries.
+                tracing::warn!(%error, "could not record a verdict, will retry");
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                delivery.nack(refuse(true)).await?;
+            }
+        }
+    }
+    Ok(())
+}
