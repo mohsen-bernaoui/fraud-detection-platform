@@ -25,6 +25,8 @@ import (
 const (
 	// Attacks that start by themselves, so the queue is not empty when nobody presses a button.
 	attackEvery = 3 * time.Minute
+	// An honest customer doing something unusual.
+	oddityEvery = 2 * time.Minute
 	// Pause between the payments of an attack, so they can be watched arriving.
 	attackPace = 400 * time.Millisecond
 )
@@ -86,20 +88,30 @@ func (s *simulator) start(ctx context.Context, scenario string) bool {
 }
 
 func (s *simulator) traffic(ctx context.Context, perSecond float64) {
-	random := rand.New(rand.NewPCG(1, 2))
+	// Seeded and positioned from the clock: a restart carries on round the cards instead of
+	// paying the first ones the same amounts again, which would look like a burst.
+	now := time.Now().Unix()
+	random := rand.New(rand.NewPCG(1, uint64(now)))
 	payments := time.NewTicker(time.Duration(float64(time.Second) / perSecond))
 	attacks := time.NewTicker(attackEvery)
+	oddities := time.NewTicker(oddityEvery)
 	defer payments.Stop()
 	defer attacks.Stop()
-	failing := false
+	defer oddities.Stop()
+	failing, sent := false, int(now)
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-attacks.C:
 			s.start(ctx, scenarios[random.IntN(len(scenarios))])
+		case <-oddities.C:
+			if err := s.pay(ctx, unusual(random.IntN(everydayCards), random)); err != nil {
+				slog.Warn("unusual payment failed", "error", err)
+			}
 		case <-payments.C:
-			err := s.pay(ctx, usual(random.IntN(everydayCards), random))
+			err := s.pay(ctx, usual(nth(sent), random))
+			sent++
 			// Say it once when the platform goes away, and once when it is back.
 			if (err != nil) != failing {
 				failing = err != nil

@@ -46,6 +46,20 @@ func usual(card int, random *rand.Rand) payment {
 // abroad is a country that is not the card's own.
 func abroad(card int) string { return countries[(card+2)%len(countries)] }
 
+// nth is the card of the n-th everyday payment. Going round all of them, rather than picking at
+// random, means an honest card never pays often enough to look like a burst. The step is coprime
+// with the number of cards, so every card gets its turn.
+func nth(n int) int { return n * 7 % everydayCards }
+
+// unusual is an honest purchase that looks wrong: a new phone and a much bigger amount than
+// usual. It gives analysts something to clear.
+func unusual(card int, random *rand.Rand) payment {
+	p := usual(card, random)
+	p.DeviceID = fmt.Sprintf("dev_new_%08x", random.Uint32())
+	p.Category, p.Amount = "electronics", 30_000+6*base(card)
+	return p
+}
+
 // attack returns the payments of one scenario, in the order they are sent.
 func attack(scenario string, card int, random *rand.Rand) []payment {
 	switch scenario {

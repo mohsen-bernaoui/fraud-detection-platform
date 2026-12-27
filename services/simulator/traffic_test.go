@@ -22,6 +22,16 @@ func TestEveryAttackUsesOnlyAttackCards(t *testing.T) {
 	}
 }
 
+func TestEverydayTrafficGivesEveryCardItsTurn(t *testing.T) {
+	seen := map[int]bool{}
+	for n := range everydayCards {
+		seen[nth(n)] = true
+	}
+	if len(seen) != everydayCards {
+		t.Fatalf("%d of %d cards were used", len(seen), everydayCards)
+	}
+}
+
 func TestTheScenariosHaveTheShapeTheRulesLookFor(t *testing.T) {
 	testing_ := attack("card_testing", 3, random())
 	cards := map[string]bool{}

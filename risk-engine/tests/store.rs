@@ -5,8 +5,12 @@ use futures_util::future::join_all;
 use risk_engine::rules::{Action, Setting};
 use risk_engine::store::{Payment, Store, UpdateError};
 use std::sync::atomic::{AtomicU64, Ordering};
+use tokio::sync::Mutex;
 
 const NEEDS_DB: &str = "set TEST_DATABASE_URL to run the database tests";
+
+/// The tests share one database, and these two both move the count of known frauds.
+static LABELS: Mutex<()> = Mutex::const_new(());
 
 async fn store() -> Store {
     let url = std::env::var("TEST_DATABASE_URL").expect(NEEDS_DB);
@@ -80,6 +84,7 @@ async fn a_retry_gets_the_first_answer_and_is_not_counted_twice() {
 #[tokio::test]
 #[ignore = "needs a database"]
 async fn a_confirmed_fraud_blocks_the_card_and_the_device() {
+    let _labels = LABELS.lock().await;
     let store = store().await;
     let (card, device) = (unique("card"), unique("dev"));
     let first = payment(&card, &device);
@@ -151,6 +156,7 @@ async fn a_stale_rule_edit_is_refused_and_what_if_changes_nothing() {
 #[tokio::test]
 #[ignore = "needs a database"]
 async fn demo_history_is_added_once_and_gives_a_what_if_something_to_measure() {
+    let _labels = LABELS.lock().await;
     let store = store().await;
     store.seed_demo().await.expect("seeded");
     let rule = store

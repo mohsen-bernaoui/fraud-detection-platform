@@ -129,7 +129,23 @@ pub fn default_settings() -> Vec<Setting> {
 }
 
 fn euros(cents: i64) -> String {
-    format!("€{}.{:02}", cents / 100, cents % 100)
+    let whole = (cents / 100).to_string();
+    let mut grouped = String::new();
+    for (i, digit) in whole.chars().enumerate() {
+        if i > 0 && (whole.len() - i).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    format!("€{grouped}.{:02}", cents % 100)
+}
+
+fn ago(minutes: i64) -> String {
+    match minutes {
+        0 => "less than a minute earlier".into(),
+        1 => "1 minute earlier".into(),
+        n => format!("{n} minutes earlier"),
+    }
 }
 
 /// Returns why a rule fires on these features, or nothing when it does not.
@@ -150,7 +166,7 @@ fn explain(id: &str, f: &Features, threshold: i64) -> Option<String> {
         "country_jump" => f
             .minutes_since_other_country
             .filter(|minutes| *minutes <= threshold)
-            .map(|minutes| format!("Approved in another country {minutes} minutes earlier")),
+            .map(|minutes| format!("Approved in another country {}", ago(minutes))),
         "amount_spike" => (f.card_history >= 5
             && f.card_average_cents > 0
             && f.amount_cents >= f.card_average_cents.saturating_mul(threshold))
@@ -313,6 +329,25 @@ mod tests {
     }
 
     #[test]
+    fn the_reason_reads_well_for_zero_one_and_many_minutes() {
+        let said = |m| {
+            run(Features {
+                minutes_since_other_country: Some(m),
+                ..ordinary()
+            })
+            .reasons[0]
+                .detail
+                .clone()
+        };
+        assert_eq!(
+            said(0),
+            "Approved in another country less than a minute earlier"
+        );
+        assert_eq!(said(1), "Approved in another country 1 minute earlier");
+        assert_eq!(said(12), "Approved in another country 12 minutes earlier");
+    }
+
+    #[test]
     fn new_device_and_risky_category_need_the_amount_too() {
         assert!(
             fired(&run(Features {
@@ -395,5 +430,13 @@ mod tests {
             .unwrap()
             .threshold = 8;
         assert!(evaluate(&burst, &settings).reasons.is_empty());
+    }
+
+    #[test]
+    fn amounts_are_grouped_by_thousands() {
+        assert_eq!(euros(5), "€0.05");
+        assert_eq!(euros(99_999), "€999.99");
+        assert_eq!(euros(144_600), "€1,446.00");
+        assert_eq!(euros(123_456_789), "€1,234,567.89");
     }
 }

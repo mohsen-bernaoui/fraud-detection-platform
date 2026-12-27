@@ -46,7 +46,7 @@ func (h *hub) send(message []byte) {
 	}
 }
 
-// stream writes server-sent events until the browser leaves or its session would have expired.
+// stream writes server-sent events until the browser leaves or ten minutes pass.
 func (h *hub) stream(w http.ResponseWriter, r *http.Request, _ user) {
 	controller := http.NewResponseController(w)
 	w.Header().Set("Content-Type", "text/event-stream")
