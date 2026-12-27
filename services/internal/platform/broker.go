@@ -11,6 +11,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	amqp "github.com/rabbitmq/amqp091-go"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 )
 
 const (
@@ -199,7 +202,14 @@ func Consume(ctx context.Context, url, queue string, handle func(context.Context
 					headers[name] = text
 				}
 			}
-			switch err := handle(Extract(ctx, headers), delivery.Body); {
+			handling, span := otel.Tracer("platform").Start(Extract(ctx, headers), "process "+queue,
+				trace.WithSpanKind(trace.SpanKindConsumer))
+			err := handle(handling, delivery.Body)
+			if err != nil {
+				span.SetStatus(codes.Error, err.Error())
+			}
+			span.End()
+			switch {
 			case err == nil:
 				err = delivery.Ack(false)
 				if err != nil {
