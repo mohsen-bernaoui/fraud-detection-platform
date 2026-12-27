@@ -36,6 +36,8 @@ services:
   broker:
     image: rabbitmq:4.3-management-alpine
     hostname: broker
+    # Events waiting for a consumer have to outlive the container.
+    volumes: ["broker-data:/var/lib/rabbitmq"]
     environment:
       RABBITMQ_DEFAULT_USER: fraud
       RABBITMQ_DEFAULT_PASS: ${BROKER_PASSWORD:-fraud_local}
@@ -111,6 +113,7 @@ services:
     environment:
       PAYMENTS_URL: http://payments:8080
       API_KEY: ${MERCHANT_API_KEY:-demo-merchant-key}
+      # Above about 2 the 400 demo cards come round so fast that honest ones look like bursts.
       PAYMENTS_PER_SECOND: ${PAYMENTS_PER_SECOND:-1}
     depends_on: [payments]
 
@@ -128,3 +131,4 @@ services:
 
 volumes:
   db-data:
+  broker-data:
