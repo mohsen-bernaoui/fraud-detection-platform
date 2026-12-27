@@ -1,0 +1,97 @@
+syntax = "proto3";
+
+package risk.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/mohsen-bernaoui/fraud-detection-platform/services/internal/riskpb;riskpb";
+
+// The risk engine scores payments and owns the rules.
+service RiskEngine {
+  // Score is idempotent on payment id: a retry returns the first decision.
+  rpc Score(ScoreRequest) returns (ScoreResponse);
+  rpc ListRules(ListRulesRequest) returns (ListRulesResponse);
+  rpc UpdateRule(UpdateRuleRequest) returns (Rule);
+  // WhatIf replays stored feature snapshots with one rule changed. Nothing is saved.
+  rpc WhatIf(WhatIfRequest) returns (WhatIfResponse);
+}
+
+enum Action {
+  ACTION_UNSPECIFIED = 0;
+  ACTION_APPROVE = 1;
+  ACTION_REVIEW = 2;
+  ACTION_DECLINE = 3;
+}
+
+message ScoreRequest {
+  string payment_id = 1;
+  string card_token = 2;
+  string device_id = 3;
+  string merchant_category = 4;
+  string country = 5;
+  int64 amount_cents = 6;
+  google.protobuf.Timestamp at = 7;
+}
+
+message Reason {
+  string rule = 1;
+  string detail = 2;
+  int32 points = 3;
+}
+
+message ScoreResponse {
+  Action action = 1;
+  int32 score = 2;
+  repeated Reason reasons = 3;
+}
+
+message Rule {
+  string id = 1;
+  string name = 2;
+  string description = 3;
+  // Empty when the rule has no number to tune.
+  string threshold_label = 4;
+  int64 threshold = 5;
+  int32 points = 6;
+  bool enabled = 7;
+  int32 version = 8;
+}
+
+message ListRulesRequest {}
+
+message ListRulesResponse {
+  repeated Rule rules = 1;
+}
+
+message UpdateRuleRequest {
+  string id = 1;
+  int64 threshold = 2;
+  int32 points = 3;
+  bool enabled = 4;
+  // The version the caller read. A stale one is refused.
+  int32 version = 5;
+}
+
+message WhatIfRequest {
+  string id = 1;
+  int64 threshold = 2;
+  int32 points = 3;
+  bool enabled = 4;
+}
+
+message Outcome {
+  int32 approved = 1;
+  int32 held = 2;
+  int32 declined = 3;
+  // Payments an analyst confirmed as fraud that would be held or declined.
+  int32 frauds_caught = 4;
+  // Payments an analyst cleared that would still be held or declined.
+  int32 honest_flagged = 5;
+}
+
+message WhatIfResponse {
+  int32 sample = 1;
+  int32 frauds_total = 2;
+  Outcome current = 3;
+  Outcome proposed = 4;
+}
