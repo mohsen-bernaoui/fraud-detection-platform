@@ -1,6 +1,7 @@
 //! Learns from analysts: consumes `case.resolved` so confirmed fraud is blocked from then on.
 
 use crate::store::Store;
+use crate::telemetry::Headers;
 use futures_util::StreamExt;
 use lapin::{
     Channel, Connection, ConnectionProperties, ExchangeKind,
@@ -10,8 +11,11 @@ use lapin::{
     },
     types::{AMQPValue, FieldTable},
 };
+use opentelemetry::global;
 use serde::Deserialize;
 use std::time::Duration;
+use tracing::Instrument;
+use tracing_opentelemetry::OpenTelemetrySpanExt;
 
 const EVENTS: &str = "fraud.events";
 const DEAD_LETTERS: &str = "fraud.dlx";
@@ -119,15 +123,19 @@ async fn consume(url: &str, store: &Store) -> lapin::Result<()> {
             continue;
         };
         let fraud = event.verdict == "fraud";
-        match store
+        let span = tracing::info_span!("process case.resolved", otel.kind = "consumer");
+        let headers = Headers(delivery.properties.headers().as_ref());
+        let _ = span.set_parent(global::get_text_map_propagator(|p| p.extract(&headers)));
+        let recorded = store
             .resolve(
                 &event.payment_id,
                 &event.card_token,
                 &event.device_id,
                 fraud,
             )
-            .await
-        {
+            .instrument(span)
+            .await;
+        match recorded {
             Ok(()) => {
                 delivery.ack(BasicAckOptions::default()).await?;
             }

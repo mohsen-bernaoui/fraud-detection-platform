@@ -1,5 +1,6 @@
 //! Logs always; traces too when OTEL_EXPORTER_OTLP_ENDPOINT points at a collector.
 
+use lapin::types::{AMQPValue, FieldTable};
 use opentelemetry::{global, propagation::Extractor, trace::TracerProvider};
 use opentelemetry_otlp::WithExportConfig;
 use opentelemetry_sdk::{Resource, propagation::TraceContextPropagator, trace::SdkTracerProvider};
@@ -54,5 +55,44 @@ impl Extractor for Metadata<'_> {
                 tonic::metadata::KeyRef::Binary(_) => None,
             })
             .collect()
+    }
+}
+
+/// Reads the trace context a message carried.
+pub struct Headers<'a>(pub Option<&'a FieldTable>);
+
+impl Extractor for Headers<'_> {
+    fn get(&self, key: &str) -> Option<&str> {
+        let (_, value) = self.0?.inner().iter().find(|(k, _)| k.as_str() == key)?;
+        match value {
+            AMQPValue::LongString(text) => std::str::from_utf8(text.as_bytes()).ok(),
+            _ => None,
+        }
+    }
+
+    fn keys(&self) -> Vec<&str> {
+        self.0
+            .map(|table| table.inner().keys().map(|k| k.as_str()).collect())
+            .unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opentelemetry::{propagation::TextMapPropagator, trace::TraceContextExt};
+
+    #[test]
+    fn a_message_carries_its_trace_to_the_consumer() {
+        let id = "0af7651916cd43dd8448eb211c80319c";
+        let mut table = FieldTable::default();
+        table.insert(
+            "traceparent".into(),
+            AMQPValue::LongString(format!("00-{id}-b7ad6b7169203331-01").into()),
+        );
+        let context = TraceContextPropagator::new().extract(&Headers(Some(&table)));
+        assert_eq!(context.span().span_context().trace_id().to_string(), id);
+        let none = TraceContextPropagator::new().extract(&Headers(None));
+        assert!(!none.span().span_context().is_valid());
     }
 }
